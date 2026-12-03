@@ -33,77 +33,92 @@ client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
 
 def extract_user_preferences_and_update_session(session: dict):
     """
-    Uses Gemini Flash to extract preferences from session['history'] and updates session['preferences'] in-place.
+    Extract user preferences from chat history using Gemini
+    and update the session.
     """
-    from app.gemini_api import genai_client
-    from google.genai import types
     import json
+    import re
 
-    # Compose chat history as a string
-    chat = "\n".join(
-        [f"{m['sender']}: {m['text']}" for m in session.get("history", [])]
-    )
-
-    # Compose the extraction prompt
+    chat = "\n".join(f"{m['sender']}: {m['text']}" for m in session.get("history", []))
 
     extraction_prompt = f"""
-    You are a data extractor.
+You are an expert data extractor for a credit card recommendation system.
 
-    Given the following chat history between a user and a credit card assistant, extract the user's preferences in **valid JSON format** with these exact fields and types:
+Read the following conversation and extract all information
+provided by the user.
 
-    ```json
-    {{
-    "age": int or null,
-    "income": int or null,
-    "income_period": "monthly" or "annual" or null,
+CONVERSATION:
+{chat}
+
+Return ONLY valid JSON with these exact fields and types:
+
+{{
+    "age": null,
+    "income": null,
+    "income_period": null,
     "spending": {{
-        "fuel": int,
-        "travel": int,
-        "groceries": int,
-        "dining": int,
-        "online_shopping": int,
-        "utilities": int
+        "fuel": 0,
+        "travel": 0,
+        "groceries": 0,
+        "dining": 0,
+        "online_shopping": 0,
+        "utilities": 0
     }},
-    "custom_spending": {{
-        "<other_category_name>": int
-    }},
-    "reward_preferences": [string],
-    "bank_preference": string or null,
-    "special_features": [string],
-    "annual_fee_preference": true or false or null,
-    "credit_score": string or null,
-    "existing_cards": [string]
-    }}
+    "custom_spending": {{}},
+    "reward_preferences": [],
+    "bank_preference": null,
+    "special_features": [],
+    "annual_fee_preference": null,
+    "credit_score": null,
+    "existing_cards": []
+}}
 
-    """
+Rules:
+- Extract only information actually provided by the user.
+- Do not invent missing values.
+- Income and spending must be numeric INR amounts.
+- Keep income_period as monthly or annual.
+- Spending amounts represent monthly spending.
+- Use null for unknown age, income, and other unknown scalar fields.
+- Use empty arrays or objects for unknown collections.
+- annual_fee_preference should be true, false, or null.
+- Return JSON only, without Markdown.
+"""
 
-    # Call Gemini Flash
     try:
         response = genai_client.models.generate_content(
             model="gemini-2.5-flash",
             contents=extraction_prompt,
             config=types.GenerateContentConfig(
-                thinking_config=types.ThinkingConfig(thinking_budget=0)
+                response_mime_type="application/json",
+                thinking_config=types.ThinkingConfig(thinking_budget=0),
             ),
         )
-        prefs = json.loads(response.text)
+
+        response_text = response.text.strip()
+
+        # Handle accidental Markdown formatting
+        response_text = re.sub(r"^```(?:json)?\s*|\s*```$", "", response_text)
+
+        prefs = json.loads(response_text)
+
+        # Ensure required collections exist
+        prefs.setdefault("spending", {})
+        prefs.setdefault("custom_spending", {})
+        prefs.setdefault("reward_preferences", [])
+        prefs.setdefault("special_features", [])
+        prefs.setdefault("existing_cards", [])
+
+        session["preferences"] = prefs
+
+        print("Extracted user preferences:", prefs)
+
+        return prefs
+
     except Exception as e:
-        print("LLM extraction error:", e)
-        prefs = {
-            "age": None,
-            "income": None,
-            "income_period": None,
-            "spending": {},
-            "custom_spending": {},
-            "reward_preferences": [],
-            "bank_preference": None,
-            "special_features": [],
-            "annual_fee_preference": None,
-            "credit_score": None,
-            "existing_cards": [],
-        }
-    session["preferences"] = prefs
-    return prefs
+        print("LLM extraction error:", repr(e))
+
+        raise RuntimeError(f"Failed to extract user preferences: {e}") from e
 
 
 def simulate_rewards(card, prefs):
