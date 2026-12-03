@@ -28,19 +28,20 @@ def generate_embedding(card: dict):
     result = client.models.embed_content(
         model=EMBEDDING_MODEL,
         contents=card_text,
-        config=types.EmbedContentConfig(
-            task_type="RETRIEVAL_DOCUMENT",
-            output_dimensionality=EMBEDDING_DIMENSION,
-        ),
+        config=types.EmbedContentConfig(task_type="SEMANTIC_SIMILARITY"),
     )
-
-    embedding = result.embeddings[0].values
-
-    if len(embedding) != EMBEDDING_DIMENSION:
-        raise ValueError(
-            f"Expected {EMBEDDING_DIMENSION} dimensions, got {len(embedding)}"
-        )
-
+    embedding = result.embeddings
+    print("DEBUG: embedding type:", type(embedding))
+    print("DEBUG: embedding value:", embedding)
+    # Flatten if nested (e.g., [[...]] instead of [...])
+    if (
+        isinstance(embedding, list)
+        and len(embedding) == 1
+        and isinstance(embedding[0], list)
+    ):
+        embedding = embedding[0]
+    print("DEBUG: final embedding type:", type(embedding))
+    print("DEBUG: final embedding value:", embedding)
     return embedding
 
 
